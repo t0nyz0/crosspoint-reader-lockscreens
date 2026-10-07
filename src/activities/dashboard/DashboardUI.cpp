@@ -18,6 +18,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
+#include "util/Timezones.h"
 
 namespace DashboardUI {
 
@@ -215,26 +216,11 @@ void drawFooter(const GfxRenderer& renderer, const ThemeMetrics& metrics, int pa
   GUI.drawBatteryLeft(renderer, Rect{battX, footerTextY + 2, metrics.batteryWidth, metrics.batteryHeight}, false);
 }
 
-void syncClockAndTimezone() {
-  if (WiFi.status() != WL_CONNECTED) return;
-
-  time_t now = time(nullptr);
-  if (now <= 1735689600) {  // not yet valid (< 2025-01-01)
-    LOG_INF("DASH", "Syncing system clock via SNTP");
-    configTzTime("UTC0", "pool.ntp.org", "time.nist.gov");
-    for (int i = 0; i < 50; i++) {  // up to ~5s
-      if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) break;
-      delay(100);
-    }
-  }
-
-  // Re-detect on EVERY poll (not once): the provider's offset already includes
-  // the current DST state, so refreshing each poll keeps the clock correct
-  // across the twice-yearly DST transitions instead of freezing at whatever
-  // offset happened to be detected first. A manual offset change turns
-  // clockTzAutoDetect off so the user's explicit choice is never overwritten.
-  if (!SETTINGS.clockTzAutoDetect) return;
-
+namespace {
+// Detect the current UTC offset (DST included) from the device's public IP and
+// store it as the fixed legacy offset that timezones::activeIndex() falls back
+// to when no zone has been chosen.
+void detectOffsetFromNetwork() {
   int offsetSeconds = 0;
   bool found = false;
 
@@ -276,16 +262,47 @@ void syncClockAndTimezone() {
     LOG_INF("DASH", "Timezone updated: UTC%+d min", offsetSeconds / 60);
   }
 }
+}  // namespace
+
+void syncClockAndTimezone() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  time_t now = time(nullptr);
+  if (now <= 1735689600) {  // not yet valid (< 2025-01-01)
+    LOG_INF("DASH", "Syncing system clock via SNTP");
+    // configTzTime replaces the process TZ with UTC0 for the SNTP exchange;
+    // applyToClock() below restores the user's zone. (HalClock::syncFromNTP()
+    // would do both, but it needs an RTC, which the X4 doesn't have.)
+    configTzTime("UTC0", "pool.ntp.org", "time.nist.gov");
+    for (int i = 0; i < 50; i++) {  // up to ~5s
+      if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) break;
+      delay(100);
+    }
+  }
+
+  // A zone chosen in Clock settings carries real DST rules and always wins.
+  // Otherwise re-detect the offset on EVERY poll (not once): the provider's
+  // offset already includes the current DST state, so the fixed offset follows
+  // the twice-yearly transitions. clockTzAutoDetect off keeps a manual offset.
+  if (SETTINGS.clockTimezone >= timezones::count() && SETTINGS.clockTzAutoDetect) {
+    detectOffsetFromNetwork();
+  }
+
+  // Re-derive TZ from settings: undoes configTzTime's UTC0 and picks up a newly
+  // detected offset, so the reader clock and dashboard stamps show local time.
+  timezones::applyToClock();
+}
 
 void formatUpdatedStamp(char* buf, size_t bufLen) {
-  time_t now = time(nullptr);
+  const time_t now = time(nullptr);
   if (now <= 1735689600) {
     buf[0] = '\0';  // clock never synced; hide the stamp rather than lie
     return;
   }
-  now += (static_cast<int>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
+  // TZ holds the user's zone (see syncClockAndTimezone), so localtime_r applies
+  // the zone's DST rule or the detected / legacy fixed offset.
   struct tm ti;
-  gmtime_r(&now, &ti);
+  localtime_r(&now, &ti);
   int hour12 = ti.tm_hour % 12;
   if (hour12 == 0) hour12 = 12;
   snprintf(buf, bufLen, "%s %d %d:%02d %s", MONTH_ABBREV[ti.tm_mon], ti.tm_mday, hour12, ti.tm_min,

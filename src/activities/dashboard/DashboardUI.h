@@ -42,16 +42,16 @@ void drawFooter(const GfxRenderer& renderer, const ThemeMetrics& metrics, int pa
 // text without extra layout. The label is localized.
 void formatBatteryWarning(char* buf, size_t bufLen, uint8_t pct, bool predictionValid, float hoursRemaining);
 
-// Sync the ESP32 internal clock via SNTP (only if not already set) and
-// auto-detect the local UTC offset from the connection's IP (only if the
-// clock offset is still the UTC+0 default). Safe to call on every poll; the
-// RTC domain stays powered through timed deep sleep so this is a no-op after
-// the first successful call. Requires WiFi to already be connected.
+// Sync the ESP32 internal clock via SNTP (only if not already set; the RTC
+// domain stays powered through timed deep sleep). Unless a zone was chosen in
+// Clock settings, re-detect the local UTC offset (DST included) from the
+// connection's IP when clockTzAutoDetect is on. Always finishes by re-applying
+// the user's timezone to TZ (timezones::applyToClock). Requires WiFi.
 void syncClockAndTimezone();
 
-// Format the current time (after syncClockAndTimezone) as "Jul 8 7:29 PM"
-// honoring the clock format setting. Writes an empty string if the clock has
-// never been synced, so callers can hide the "Updated" line rather than lie.
+// Format the current local time (after syncClockAndTimezone) as
+// "Jul 8 7:29 PM". Writes an empty string if the clock has never been synced,
+// so callers can hide the "Updated" line rather than lie.
 void formatUpdatedStamp(char* buf, size_t bufLen);
 
 // Day of week (0 = Sunday) for an ISO "YYYY-MM-DD" date, via Sakamoto's algorithm.
