@@ -35,8 +35,10 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   // OOM there aborts. fetchUrl handles the verified-https GET, redirects, and
   // User-Agent (see HttpDownloader).
   ReleaseJsonParser releaseParser;
-  // Each board updates from its own release asset: plain firmware.bin for the
-  // C3 X4/X3 binary (pre-existing releases), firmware-<board>.bin otherwise.
+  // [Lock Screens fork] Fork releases ship one plain firmware.bin for the C3
+  // X4/X3 image (firmware-<board>.bin for any other board). Upstream 1.6.5 moved
+  // to crosspoint-<tag>-<device>.bin, but devices already running fork builds
+  // request firmware.bin, so the fork keeps that name on both ends.
   const bool isX4 = board_tag::boardNameLen() == 2 && memcmp(board_tag::boardName(), "x4", 2) == 0;
   char assetName[48] = "firmware.bin";
   if (!isX4) {

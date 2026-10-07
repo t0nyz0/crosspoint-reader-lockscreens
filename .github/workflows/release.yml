@@ -1,9 +1,11 @@
 name: Compile Release
 
-# Builds every board's release firmware on tag push, with the .bin named
-# exactly as OtaUpdater requests it from the GitHub release: plain
-# firmware.bin for the C3 X4/X3 binary, firmware-<board>.bin for every other
-# board. Attach the artifacts' .bin files to the release as-is.
+# [Lock Screens fork] Builds the Xteink X4/X3 firmware.bin when a release tag
+# (v<base>-lockscreens.<N>) is pushed. The release itself is created by hand and
+# this run's firmware.bin artifact is attached to it — that plain name is what the
+# in-device updater requests (src/network/OtaUpdater.cpp). Upstream's workflow
+# (release-published trigger, five device builds, crosspoint-<version>-<device>.bin
+# assets) is intentionally not used here.
 
 on:
   push:
@@ -24,9 +26,8 @@ jobs:
         include:
           # [Lock Screens fork] This fork ships only the Xteink X4/X3 (ESP32-C3)
           # image. Its lock-screen timed-sleep uses C3-only deep-sleep GPIO wake
-          # APIs, so the upstream sticky/x4pro/papermono (S3-class) targets don't
-          # compile here and were never shipped. Build just gh_release, matching
-          # the fork's pre-1.6.0 single-image release workflow.
+          # APIs, so upstream's S3-class targets (sticky, x4pro, x4c, papermono)
+          # don't compile here and are not shipped.
           - pio_env: gh_release
             asset: firmware.bin
     steps:
@@ -68,25 +69,21 @@ jobs:
             "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
             "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
-      - name: Cache PlatformIO packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: pio-${{ runner.os }}-
+      - name: Pin pioarduino core inside the platform penv
+        run: |
+          set -euo pipefail
+          # Envs with custom_sdkconfig run a nested `pio run` from
+          # ~/.platformio/penv. Keep that core on the same version as the outer core.
+          # See https://github.com/pioarduino/platform-espressif32/issues/529
+          pio pkg install -e "${{ matrix.pio_env }}"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
 
       - name: Build CrossPoint
         run: pio run -e ${{ matrix.pio_env }} -j1
 
-      - name: Name release asset
-        run: |
-          if [ "${{ matrix.asset }}" != "firmware.bin" ]; then
-            cp ".pio/build/${{ matrix.pio_env }}/firmware.bin" \
-              ".pio/build/${{ matrix.pio_env }}/${{ matrix.asset }}"
-          fi
-
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.asset }}
           path: |
@@ -95,3 +92,4 @@ jobs:
             .pio/build/${{ matrix.pio_env }}/firmware.elf
             .pio/build/${{ matrix.pio_env }}/firmware.map
             .pio/build/${{ matrix.pio_env }}/partitions.bin
+          if-no-files-found: error
