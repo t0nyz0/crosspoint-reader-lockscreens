@@ -8,6 +8,8 @@
 
 ![GitHub contribution dashboard running live on an Xteink device](./docs/images/github-dashboard-live.jpg)
 
+The 2.0 integration is based on [CrossPoint Reader 2.0.0](https://github.com/crosspoint-reader/crosspoint-reader/releases/tag/2.0.0). This fork targets the original ESP32-C3 X3 and X4, not the X4 Pro or X4 Classic. The upstream launch adds features such as SD-card plugins and improved sleep-screen rendering; hardware-dependent features vary by board. This fork does not include the upstream release credential required for LCP.
+
 ## What this fork adds: Lock Screens
 
 A new **"Lock Screens"** folder on the home menu holds always-on, periodically-refreshing e-ink dashboards, inspired by TRMNL-style displays. Pick one, and it arms a timed deep sleep: the display stays visible using essentially zero power, waking briefly on its own schedule to refresh, then sleeping again.
@@ -129,13 +131,7 @@ pip install esptool
 log stream --predicate 'subsystem == "com.apple.iokit"' --info
 ```
 
-5. Flash:
-
-```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
-
-Adjust `/dev/ttyACM0` to match your system.
+5. For a routine update use the **SD firmware updater** above. An X3/X4 can be booting from either of two application slots. A raw write to `0x10000` is not a safe general update or rollback procedure: it always writes app0 regardless of the active slot. Reserve USB flash for recovery using the correct device profile in the web flasher and keep an SD backup.
 
 ### Manual
 
@@ -231,6 +227,10 @@ Removing `/.crosspoint` clears all cached metadata and forces a full regeneratio
 For more details on the internal file structures, see the [file formats document](./docs/file-formats.md).
 
 ---
+
+## Settings compatibility
+
+Previously saved Lock Screen and transparent custom modes keep their fork settings when upgrading from an earlier Lock Screens build. If switching from **stock CrossPoint 2.0** with Transparent Custom or Cover Transparent selected, set the sleep screen again after installing: stock firmware uses different saved values for those two modes. Make an SD-card backup before switching firmware.
 
 ## Relationship to upstream
 

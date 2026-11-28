@@ -15,9 +15,10 @@
 #include <ctime>
 
 #include "CrossPointSettings.h"
+#include "DashboardPolicy.h"
+#include "DashboardResponse.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#include "network/HttpDownloader.h"
 #include "util/Timezones.h"
 
 namespace DashboardUI {
@@ -29,14 +30,7 @@ const char* const MONTH_ABBREV[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
 
 const char* const DAY_ABBREV[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 
-int dayOfWeekSunday0(const char* isoDate) {
-  int y = atoi(isoDate);
-  const int m = atoi(isoDate + 5);
-  const int d = atoi(isoDate + 8);
-  static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
-  if (m < 3) y--;
-  return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
-}
+int dayOfWeekSunday0(const char* isoDate) { return dashboard::weekday(isoDate); }
 
 namespace {
 // 5x7 dot-matrix glyphs for the big stat numbers. Each glyph is 7 rows of 5
@@ -149,9 +143,9 @@ bool composeFooterStatus(char* buf, size_t bufLen, const char* prefix, const cha
 }
 }  // namespace
 
-void drawFooter(const GfxRenderer& renderer, const ThemeMetrics& metrics, int pageWidth, int pageHeight,
-                int sideMargin, BrandIconFn drawIcon, const char* brandLabel, const char* updatedPrefix,
-                const char* lastUpdated, const char* identity) {
+void drawFooter(const GfxRenderer& renderer, const ThemeMetrics& metrics, int pageWidth, int pageHeight, int sideMargin,
+                BrandIconFn drawIcon, const char* brandLabel, const char* updatedPrefix, const char* lastUpdated,
+                const char* identity) {
   // In portrait there isn't room for brand + updated-time + identity + battery
   // on one line, so lay the footer out in two rows: brand/battery on top, the
   // updated stamp and identity below. Landscape keeps the single-line layout.
@@ -225,28 +219,12 @@ void detectOffsetFromNetwork() {
   bool found = false;
 
   // Primary: ip-api.com (free tier is plain http; offset includes DST)
-  std::string body;
-  if (HttpDownloader::fetchUrl("http://ip-api.com/json/?fields=status,offset", body)) {
+  if (auto response = dashboard::fetchJson("http://ip-api.com/json/?fields=status,offset", 1024, 3000)) {
+    const std::string_view body(response.get());
     const size_t p = body.find("\"offset\":");
     if (p != std::string::npos && body.find("\"success\"") != std::string::npos) {
-      offsetSeconds = atoi(body.c_str() + p + 9);
+      offsetSeconds = atoi(body.data() + p + 9);
       found = true;
-    }
-  }
-
-  // Fallback: worldtimeapi.org ("utc_offset":"-05:00")
-  if (!found) {
-    body.clear();
-    if (HttpDownloader::fetchUrl("https://worldtimeapi.org/api/ip", body)) {
-      const size_t p = body.find("\"utc_offset\":\"");
-      if (p != std::string::npos && p + 20 <= body.size()) {
-        const char* s = body.c_str() + p + 14;  // e.g. "-05:00"
-        if ((s[0] == '+' || s[0] == '-') && isdigit(static_cast<unsigned char>(s[1]))) {
-          const int sign = s[0] == '-' ? -1 : 1;
-          offsetSeconds = sign * (atoi(s + 1) * 3600 + atoi(s + 4) * 60);
-          found = true;
-        }
-      }
     }
   }
 
@@ -264,7 +242,7 @@ void detectOffsetFromNetwork() {
 }
 }  // namespace
 
-void syncClockAndTimezone() {
+void syncClockAndTimezone(bool allowIpLookup) {
   if (WiFi.status() != WL_CONNECTED) return;
 
   time_t now = time(nullptr);
@@ -280,11 +258,17 @@ void syncClockAndTimezone() {
     }
   }
 
-  // A zone chosen in Clock settings carries real DST rules and always wins.
-  // Otherwise re-detect the offset on EVERY poll (not once): the provider's
-  // offset already includes the current DST state, so the fixed offset follows
-  // the twice-yearly transitions. clockTzAutoDetect off keeps a manual offset.
-  if (SETTINGS.clockTimezone >= timezones::count() && SETTINGS.clockTzAutoDetect) {
+  // A named zone already handles DST; an IP lookup is only for the fixed-offset fallback.
+  // Keep the lookup off local-only Tempest polls and throttle failed lookups too.
+  static RTC_DATA_ATTR int64_t lastLookup = 0;
+  static RTC_DATA_ATTR uint32_t lastNetwork = 0;
+  const auto network = static_cast<uint32_t>(WiFi.gatewayIP()) ^ static_cast<uint32_t>(WiFi.subnetMask());
+  const auto epoch = static_cast<int64_t>(time(nullptr));
+  if (epoch >= 1735689600 && allowIpLookup && SETTINGS.clockTimezone >= timezones::count() &&
+      SETTINGS.clockTzAutoDetect &&
+      (lastLookup == 0 || epoch < lastLookup || epoch - lastLookup >= 6 * 3600 || network != lastNetwork)) {
+    lastLookup = epoch > 0 ? epoch : 1;
+    lastNetwork = network;
     detectOffsetFromNetwork();
   }
 
@@ -310,8 +294,8 @@ void formatUpdatedStamp(char* buf, size_t bufLen) {
 }
 
 namespace {
-constexpr const char* COMPASS[16] = {"N",  "NNE", "NE", "ENE", "E",  "ESE", "SE", "SSE",
-                                     "S",  "SSW", "SW", "WSW", "W",  "WNW", "NW", "NNW"};
+constexpr const char* COMPASS[16] = {"N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+                                     "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"};
 }  // namespace
 
 const char* compassDirection(int degrees) {
@@ -337,8 +321,8 @@ void drawSun(const GfxRenderer& r, int cx, int cy, int discR) {
   for (int a = 0; a < 8; a++) {
     const float ang = static_cast<float>(a) * 3.14159265f / 4.0f;
     const float s = std::sin(ang), c = std::cos(ang);
-    r.drawLine(cx + static_cast<int>(s * inner), cy - static_cast<int>(c * inner),
-               cx + static_cast<int>(s * outer), cy - static_cast<int>(c * outer), rayW, true);
+    r.drawLine(cx + static_cast<int>(s * inner), cy - static_cast<int>(c * inner), cx + static_cast<int>(s * outer),
+               cy - static_cast<int>(c * outer), rayW, true);
   }
 }
 
@@ -420,8 +404,8 @@ void drawWeatherIcon(const GfxRenderer& renderer, WxCategory category, int x, in
       const int n = 3;
       for (int i = 0; i < n; i++) {
         const int inset = (i % 2) * (size * 12 / 100);
-        renderer.fillRect(x + size * 12 / 100 + inset, precipTop + i * std::max(3, size / 14),
-                          size * 76 / 100 - inset, std::max(2, size / 28));
+        renderer.fillRect(x + size * 12 / 100 + inset, precipTop + i * std::max(3, size / 14), size * 76 / 100 - inset,
+                          std::max(2, size / 28));
       }
       break;
     }

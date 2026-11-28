@@ -42,8 +42,8 @@ void drawTempestBrandIcon(const GfxRenderer& renderer, int x, int y) {
 // it can't distinguish clear-vs-cloudy skies at night, so it defaults to
 // Clear after dark rather than guessing further.
 DashboardUI::WxCategory TempestDashboardActivity::localWeatherCategory() const {
-  if (precipType == 2) return DashboardUI::WxCategory::Snow;  // hail
-  if (precipType != 0) return DashboardUI::WxCategory::Rain;  // rain or rain+hail
+  if (precipType == 2) return DashboardUI::WxCategory::Snow;                           // hail
+  if (precipType != 0) return DashboardUI::WxCategory::Rain;                           // rain or rain+hail
   if (solarRadiationWm2 < 3 && uvIndex < 0.3f) return DashboardUI::WxCategory::Clear;  // likely night
   if (uvIndex >= 3.0f && solarRadiationWm2 >= 400) return DashboardUI::WxCategory::Clear;
   if (solarRadiationWm2 >= 120) return DashboardUI::WxCategory::PartlyCloudy;
@@ -171,8 +171,12 @@ void TempestDashboardActivity::loop() {
       }
       if (millis() - wifiConnectStart >= WIFI_TIMEOUT_MS) {
         LOG_ERR("TMP", "Unattended WiFi connect timed out, leaving last-known dashboard on screen");
-        goToSleepAndPoll();  // retry next cycle; nothing valid in memory to redraw with on this fresh boot
+        state = State::Failed;
+        errorMessage = tr(STR_DASHBOARD_WIFI_FAILED);
+        if (showConnectingFrame || !hasRetainedDashboard(CrossPointState::DASHBOARD_TEMPEST)) requestUpdateAndWait();
+        goToSleepAndPoll();
       }
+      delay(25);  // yield while waiting for the radio to join
       return;
 
     case State::Fetching:
@@ -188,7 +192,8 @@ void TempestDashboardActivity::loop() {
   }
 
   if (autoRefresh) {
-    requestUpdateAndWait();
+    if (state == State::Showing || showConnectingFrame || !hasRetainedDashboard(CrossPointState::DASHBOARD_TEMPEST))
+      requestUpdateAndWait();
     goToSleepAndPoll();
     return;
   }
@@ -355,26 +360,15 @@ void TempestDashboardActivity::computePressureTrend() {
 }
 
 void TempestDashboardActivity::runFetch() {
-  DashboardUI::syncClockAndTimezone();
+  DashboardUI::syncClockAndTimezone(false);
 
-  LOG_INF("TMP", "Listening for Tempest broadcast on UDP %u (up to %lu ms)", TEMPEST_UDP_PORT,
-          UDP_LISTEN_TIMEOUT_MS);
+  LOG_INF("TMP", "Listening for Tempest broadcast on UDP %u (up to %lu ms)", TEMPEST_UDP_PORT, UDP_LISTEN_TIMEOUT_MS);
 
   if (!listenForObservation()) {
     LOG_ERR("TMP", "No Tempest observation received");
     state = State::Failed;
     errorMessage = tr(STR_TEMPEST_NOT_FOUND);
 
-    if (autoRefresh) {
-      // Unattended: a fresh boot's in-memory stats are all zeroed (nothing
-      // survives a reboot except what's already physically on the e-ink
-      // panel), so there's no valid data to redraw. Skip the render entirely
-      // rather than blanking the last-known-good dashboard to an error
-      // screen for the whole next sleep interval -- just retry next cycle.
-      LOG_INF("TMP", "Leaving last-known dashboard on screen, retrying next cycle");
-      goToSleepAndPoll();
-      return;
-    }
   } else {
     computePressureTrend();
     DashboardUI::formatUpdatedStamp(lastUpdated, sizeof(lastUpdated));
@@ -383,7 +377,10 @@ void TempestDashboardActivity::runFetch() {
     state = State::Showing;
   }
 
-  requestUpdateAndWait();
+  if (!autoRefresh || state == State::Showing || showConnectingFrame ||
+      !hasRetainedDashboard(CrossPointState::DASHBOARD_TEMPEST)) {
+    requestUpdateAndWait();
+  }
 
   if (autoRefresh) {
     goToSleepAndPoll();
@@ -393,12 +390,10 @@ void TempestDashboardActivity::runFetch() {
 }
 
 void TempestDashboardActivity::goToSleepAndPoll() {
-  APP_STATE.activeDashboardMode = CrossPointState::DASHBOARD_TEMPEST;
-  APP_STATE.saveToFile();
   uint32_t intervalS = SETTINGS.tempestRefreshMinutes * 60u;
   intervalS = DashboardPower::adjustIntervalSeconds(intervalS, battery_);  // stretch when low
   LOG_INF("TMP", "Dashboard armed, sleeping for %u s", (unsigned)intervalS);
-  enterDashboardSleep(intervalS);
+  enterDashboardSleep(CrossPointState::DASHBOARD_TEMPEST, intervalS, state == State::Showing);
 }
 
 void TempestDashboardActivity::render(RenderLock&&) {
@@ -455,7 +450,7 @@ void TempestDashboardActivity::renderDashboard(const char* footerStatusOverride,
   const bool portrait = SETTINGS.lockScreenOrientation == CrossPointSettings::LOCK_ORIENT_PORTRAIT;
   const auto origOrientation = renderer.getOrientation();
   renderer.setOrientation(portrait ? GfxRenderer::Orientation::Portrait
-                                    : GfxRenderer::Orientation::LandscapeCounterClockwise);
+                                   : GfxRenderer::Orientation::LandscapeCounterClockwise);
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
   const int sideMargin = portrait ? 30 : 40;
@@ -501,8 +496,7 @@ void TempestDashboardActivity::renderDashboard(const char* footerStatusOverride,
   tiles[8].label = tr(STR_TEMPEST_ILLUMINANCE);
   snprintf(tiles[9].value, sizeof(tiles[9].value), "%d", static_cast<int>(windLullMph + 0.5f));
   tiles[9].label = tr(STR_TEMPEST_WIND_LULL);
-  DashboardUI::formatCompact(static_cast<uint32_t>(solarRadiationWm2 + 0.5f), tiles[10].value,
-                             sizeof(tiles[10].value));
+  DashboardUI::formatCompact(static_cast<uint32_t>(solarRadiationWm2 + 0.5f), tiles[10].value, sizeof(tiles[10].value));
   tiles[10].label = tr(STR_TEMPEST_SOLAR_RAD);
   if (!pressureTrendValid) {
     snprintf(tiles[11].value, sizeof(tiles[11].value), "-");
@@ -604,8 +598,8 @@ void TempestDashboardActivity::renderDashboard(const char* footerStatusOverride,
     updPrefix = tr(STR_DASHBOARD_UPDATED);
     updValue = lastUpdated;
   }
-  DashboardUI::drawFooter(renderer, metrics, pageWidth, pageHeight, sideMargin, drawTempestBrandIcon, label,
-                          updPrefix, updValue, battLine);
+  DashboardUI::drawFooter(renderer, metrics, pageWidth, pageHeight, sideMargin, drawTempestBrandIcon, label, updPrefix,
+                          updValue, battLine);
 
   // A fresh reading gets a full refresh (this frame stays up for the whole
   // sleep interval, so it's worth the flash to avoid ghosting). A transient

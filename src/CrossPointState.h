@@ -11,15 +11,13 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   friend class PersistableStore<CrossPointState>;
 
  public:
-  static constexpr uint8_t SLEEP_RECENT_COUNT = 16;
+  static constexpr uint8_t SLEEP_AVOID_REPEAT_LOOKBACK = 5;
 
   std::string openEpubPath;
-  uint16_t recentSleepImages[SLEEP_RECENT_COUNT] = {};
-  uint8_t recentSleepPos = 0;
-  uint8_t recentSleepFill = 0;
-  uint16_t recentOverlaySleepImages[SLEEP_RECENT_COUNT] = {};
-  uint8_t recentOverlaySleepPos = 0;
-  uint8_t recentOverlaySleepFill = 0;
+  uint32_t sleepLcgCount = 0;
+  uint32_t sleepLcgState = 0;
+  uint32_t sleepOverlayLcgCount = 0;
+  uint32_t sleepOverlayLcgState = 0;
   uint8_t readerActivityLoadCount = 0;
   bool lastSleepFromReader = false;
   bool showBootScreen = true;
@@ -27,7 +25,12 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   // Which timed-poll dashboard (if any) is armed for its hourly/periodic timed
   // deep sleep cycle. Boot uses this to route an RTC timer wake back into the
   // right dashboard activity; any other wake reason clears it back to NONE.
-  enum ActiveDashboard : uint8_t { DASHBOARD_NONE = 0, DASHBOARD_GITHUB = 1, DASHBOARD_WEATHER = 2, DASHBOARD_TEMPEST = 3 };
+  enum ActiveDashboard : uint8_t {
+    DASHBOARD_NONE = 0,
+    DASHBOARD_GITHUB = 1,
+    DASHBOARD_WEATHER = 2,
+    DASHBOARD_TEMPEST = 3
+  };
   uint8_t activeDashboardMode = DASHBOARD_NONE;
 
   // Reference point for the Tempest dashboard's ~3-hour pressure tendency
@@ -41,11 +44,11 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 
-  bool isRecentSleep(uint16_t idx, uint8_t checkCount) const;
-  bool isRecentOverlaySleep(uint16_t idx, uint8_t checkCount) const;
+  void getSleepLCG(uint32_t& seed, uint32_t& state, uint16_t& indexesLeft, uint16_t& indexesTotal) const;
+  void getSleepOverlayLCG(uint32_t& seed, uint32_t& state, uint16_t& indexesLeft, uint16_t& indexesTotal) const;
 
-  void pushRecentSleep(uint16_t idx);
-  void pushRecentOverlaySleep(uint16_t idx);
+  void setSleepLCG(uint32_t seed, uint32_t state, uint16_t indexesLeft, uint16_t indexesTotal);
+  void setSleepOverlayLCG(uint32_t seed, uint32_t state, uint16_t indexesLeft, uint16_t indexesTotal);
 };
 
 #define APP_STATE CrossPointState::getInstance()

@@ -6,7 +6,10 @@
 // defined in main.cpp). Unlike the normal sleep path, this keeps the battery
 // latch engaged so the RTC timer can wake the device for the next poll. The
 // panel keeps showing the dashboard while asleep. Does not return.
-[[noreturn]] void enterDashboardSleep(uint32_t seconds);
+[[noreturn]] void enterDashboardSleep(uint8_t mode, uint32_t seconds, bool refreshed);
+
+// A successful frame survived the current timer wake for this dashboard.
+bool hasRetainedDashboard(uint8_t mode);
 
 // True power-off for a polling dashboard that is too low on battery to keep
 // polling. No RTC timer -- wakes only on a power-button press (or USB). The

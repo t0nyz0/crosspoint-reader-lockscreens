@@ -7,15 +7,17 @@
 
 #include <ctime>
 
+#include "DashboardPolicy.h"
+
 // RTC slow-memory discharge history. RTC_DATA_ATTR survives deep sleep (the
 // timed dashboard sleep keeps the MCU powered so the RTC timer can fire) and is
 // zero-initialized on a true power-on / battery pull -- so a fresh boot starts
 // with no misleading history and re-learns the rate.
-RTC_DATA_ATTR static uint32_t s_lastEpoch;        // wall-clock secs at the last SoC change
-RTC_DATA_ATTR static uint16_t s_lastPct;          // battery % at that point
-RTC_DATA_ATTR static float s_drainPctPerHour;     // smoothed discharge rate
-RTC_DATA_ATTR static bool s_haveHistory;          // a usable baseline exists
-RTC_DATA_ATTR static uint8_t s_rateSamples;       // # of measured drops folded in; >=2 => trustworthy
+RTC_DATA_ATTR static uint32_t s_lastEpoch;     // wall-clock secs at the last SoC change
+RTC_DATA_ATTR static uint16_t s_lastPct;       // battery % at that point
+RTC_DATA_ATTR static float s_drainPctPerHour;  // smoothed discharge rate
+RTC_DATA_ATTR static bool s_haveHistory;       // a usable baseline exists
+RTC_DATA_ATTR static uint8_t s_rateSamples;    // # of measured drops folded in; >=2 => trustworthy
 
 namespace DashboardPower {
 
@@ -23,11 +25,10 @@ namespace {
 // Pause if the predicted runtime won't cover this many times the next interval
 // -- leaves margin to render the warning and avoid a brownout mid-fetch.
 constexpr float SURVIVAL_MARGIN = 1.5f;
-constexpr float MIN_DELTA_HOURS = 0.02f;  // ignore <~1min gaps (noise / rapid repaint)
+constexpr float MIN_DELTA_HOURS = 0.02f;     // ignore <~1min gaps (noise / rapid repaint)
 constexpr float MAX_PLAUSIBLE_RATE = 50.0f;  // %/hour; anything higher is a glitch
 constexpr float RATE_ALPHA = 0.4f;           // EWMA weight for a new rate sample
 constexpr uint8_t RISE_NOISE_PCT = 3;        // a % rise smaller than this is ADC noise
-constexpr uint32_t LOW_MIN_INTERVAL_S = 2 * 3600;  // when LOW, poll at most every 2h
 
 uint8_t readUnloadedPercent() {
   // On the X4 ADC path getBatteryPercentage() runs an EWMA, so prime it with a
@@ -64,6 +65,8 @@ Status assess(uint32_t nextIntervalSeconds) {
       // charge) -- (re)establish the baseline here.
       s_lastEpoch = nowS;
       s_lastPct = s.pct;
+      s_drainPctPerHour = 0.0f;
+      s_rateSamples = 0;
       s_haveHistory = true;
     } else if (s.pct < s_lastPct) {
       // A real drop: measure the rate over the actual elapsed time since the
@@ -72,9 +75,8 @@ Status assess(uint32_t nextIntervalSeconds) {
       if (hours >= MIN_DELTA_HOURS) {
         const float rate = static_cast<float>(s_lastPct - s.pct) / hours;
         if (rate > 0.0f && rate < MAX_PLAUSIBLE_RATE) {
-          s_drainPctPerHour = s_drainPctPerHour > 0.0f
-                                  ? (s_drainPctPerHour * (1.0f - RATE_ALPHA) + rate * RATE_ALPHA)
-                                  : rate;
+          s_drainPctPerHour =
+              s_drainPctPerHour > 0.0f ? (s_drainPctPerHour * (1.0f - RATE_ALPHA) + rate * RATE_ALPHA) : rate;
           if (s_rateSamples < 255) s_rateSamples++;
         }
         s_lastEpoch = nowS;
@@ -86,7 +88,7 @@ Status assess(uint32_t nextIntervalSeconds) {
 
   // A prediction is only trusted once at least two real drops have been measured
   // (>=2 samples) -- a single noisy reading must never trigger a power-off.
-  if (!s.charging && s_drainPctPerHour > 0.0f && s_rateSamples >= 2) {
+  if (!s.charging && clockValid && s_drainPctPerHour > 0.0f && s_rateSamples >= 2) {
     s.predictionValid = true;
     s.drainPctPerHour = s_drainPctPerHour;
     s.hoursRemaining = static_cast<float>(s.pct) / s_drainPctPerHour;
@@ -96,7 +98,7 @@ Status assess(uint32_t nextIntervalSeconds) {
   // prediction says the pack won't survive the interval we'd ACTUALLY sleep --
   // which, when Low, is the stretched interval (see adjustIntervalSeconds), not
   // the base -- otherwise we could stretch into a sleep the battery can't finish.
-  const uint32_t sleepS = nextIntervalSeconds > LOW_MIN_INTERVAL_S ? nextIntervalSeconds : LOW_MIN_INTERVAL_S;
+  const uint32_t sleepS = dashboard::batteryInterval(nextIntervalSeconds, s.pct <= LOW_PCT);
   const bool wontSurvive =
       s.predictionValid && s.hoursRemaining * 3600.0f < static_cast<float>(sleepS) * SURVIVAL_MARGIN;
   if (s.charging) {
@@ -115,10 +117,7 @@ Status assess(uint32_t nextIntervalSeconds) {
 }
 
 uint32_t adjustIntervalSeconds(uint32_t baseSeconds, const Status& s) {
-  if (s.level == Level::Low && baseSeconds < LOW_MIN_INTERVAL_S) {
-    return LOW_MIN_INTERVAL_S;
-  }
-  return baseSeconds;
+  return dashboard::batteryInterval(baseSeconds, s.level == Level::Low);
 }
 
 }  // namespace DashboardPower

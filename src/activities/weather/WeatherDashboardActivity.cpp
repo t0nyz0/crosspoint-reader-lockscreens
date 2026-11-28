@@ -18,12 +18,12 @@
 #include "SilentRestart.h"
 #include "WifiCredentialStore.h"
 #include "activities/dashboard/DashboardPower.h"
+#include "activities/dashboard/DashboardResponse.h"
 #include "activities/dashboard/DashboardUI.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#include "network/HttpDownloader.h"
 
 namespace {
 // WMO weather codes (https://open-meteo.com/en/docs) collapsed into the
@@ -173,9 +173,10 @@ void WeatherDashboardActivity::loop() {
         LOG_ERR("WX", "Unattended WiFi connect timed out");
         state = State::Failed;
         errorMessage = tr(STR_DASHBOARD_WIFI_FAILED);
-        requestUpdateAndWait();
+        if (showConnectingFrame || !hasRetainedDashboard(CrossPointState::DASHBOARD_WEATHER)) requestUpdateAndWait();
         goToSleepAndPoll();
       }
+      delay(25);  // yield while waiting for the radio to join
       return;
 
     case State::Fetching:
@@ -191,7 +192,8 @@ void WeatherDashboardActivity::loop() {
   }
 
   if (autoRefresh) {
-    requestUpdateAndWait();
+    if (state == State::Showing || showConnectingFrame || !hasRetainedDashboard(CrossPointState::DASHBOARD_WEATHER))
+      requestUpdateAndWait();
     goToSleepAndPoll();
     return;
   }
@@ -218,14 +220,14 @@ bool WeatherDashboardActivity::geocodeIfNeeded() {
 
   char url[80];
   snprintf(url, sizeof(url), "http://api.zippopotam.us/us/%s", SETTINGS.weatherZip);
-  std::string body;
-  if (!HttpDownloader::fetchUrl(std::string(url), body)) {
+  auto body = dashboard::fetchJson(url, 4096);
+  if (!body) {
     LOG_ERR("WX", "Geocode fetch failed for zip %s", SETTINGS.weatherZip);
     return false;
   }
 
   JsonDocument doc;
-  if (deserializeJson(doc, body) != DeserializationError::Ok) return false;
+  if (deserializeJson(doc, body.get()) != DeserializationError::Ok) return false;
   JsonArrayConst places = doc["places"];
   if (places.isNull() || places.size() == 0) return false;
 
@@ -256,14 +258,14 @@ bool WeatherDashboardActivity::fetchWeather() {
            "speed_unit=mph&timezone=auto&forecast_days=%d",
            SETTINGS.weatherLat, SETTINGS.weatherLon, MAX_FORECAST_DAYS);
 
-  std::string body;
-  if (!HttpDownloader::fetchUrl(std::string(url), body)) {
+  auto body = dashboard::fetchJson(url, 4096);
+  if (!body) {
     LOG_ERR("WX", "Weather fetch failed");
     return false;
   }
 
   JsonDocument doc;
-  if (deserializeJson(doc, body) != DeserializationError::Ok) {
+  if (deserializeJson(doc, body.get()) != DeserializationError::Ok) {
     LOG_ERR("WX", "Weather JSON parse failed");
     return false;
   }
@@ -288,12 +290,13 @@ bool WeatherDashboardActivity::fetchWeather() {
     JsonArrayConst rainProb = daily["precipitation_probability_max"];
     if (rainProb.size() > 0) rainChancePct = rainProb[0] | 0;
 
-    const int n = std::min({(int)times.size(), (int)codes.size(), (int)highs.size(), (int)lows.size(),
-                            MAX_FORECAST_DAYS});
+    const int n =
+        std::min({(int)times.size(), (int)codes.size(), (int)highs.size(), (int)lows.size(), MAX_FORECAST_DAYS});
     for (int i = 0; i < n; i++) {
       const char* iso = times[i] | "";
       if (iso[0] == '\0') continue;
       const int dow = DashboardUI::dayOfWeekSunday0(iso);
+      if (dow < 0) continue;
       strncpy(forecast[forecastCount].label, DashboardUI::DAY_ABBREV[dow], 3);
       forecast[forecastCount].label[3] = '\0';
       forecast[forecastCount].hi = static_cast<int>(std::lround(highs[i] | 0.0));
@@ -317,12 +320,15 @@ void WeatherDashboardActivity::runFetch() {
     errorMessage = tr(STR_WEATHER_FETCH_FAILED);
   } else {
     DashboardUI::formatUpdatedStamp(lastUpdated, sizeof(lastUpdated));
-    LOG_INF("WX", "%dF (feels %dF), humidity %d%%, wind %dmph, %d-day forecast", currentTempF, feelsLikeF,
-            humidityPct, windMph, forecastCount);
+    LOG_INF("WX", "%dF (feels %dF), humidity %d%%, wind %dmph, %d-day forecast", currentTempF, feelsLikeF, humidityPct,
+            windMph, forecastCount);
     state = State::Showing;
   }
 
-  requestUpdateAndWait();
+  if (!autoRefresh || state == State::Showing || showConnectingFrame ||
+      !hasRetainedDashboard(CrossPointState::DASHBOARD_WEATHER)) {
+    requestUpdateAndWait();
+  }
 
   if (autoRefresh) {
     goToSleepAndPoll();
@@ -332,12 +338,10 @@ void WeatherDashboardActivity::runFetch() {
 }
 
 void WeatherDashboardActivity::goToSleepAndPoll() {
-  APP_STATE.activeDashboardMode = CrossPointState::DASHBOARD_WEATHER;
-  APP_STATE.saveToFile();
   uint32_t intervalS = SETTINGS.weatherRefreshMinutes * 60u;
   intervalS = DashboardPower::adjustIntervalSeconds(intervalS, battery_);  // stretch when low
   LOG_INF("WX", "Dashboard armed, sleeping for %u s", (unsigned)intervalS);
-  enterDashboardSleep(intervalS);
+  enterDashboardSleep(CrossPointState::DASHBOARD_WEATHER, intervalS, state == State::Showing);
 }
 
 void WeatherDashboardActivity::exitDashboardMode() {
@@ -382,7 +386,7 @@ void WeatherDashboardActivity::renderDashboard() const {
   const bool portrait = SETTINGS.lockScreenOrientation == CrossPointSettings::LOCK_ORIENT_PORTRAIT;
   const auto origOrientation = renderer.getOrientation();
   renderer.setOrientation(portrait ? GfxRenderer::Orientation::Portrait
-                                    : GfxRenderer::Orientation::LandscapeCounterClockwise);
+                                   : GfxRenderer::Orientation::LandscapeCounterClockwise);
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
   const int sideMargin = portrait ? 30 : 40;

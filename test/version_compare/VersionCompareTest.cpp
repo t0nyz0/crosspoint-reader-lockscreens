@@ -49,6 +49,12 @@ TEST(VersionCompareIsNewer, UpstreamBaseBumpWins) {
   EXPECT_FALSE(isNewer("v1.6.0-lockscreens.9", "1.6.5-lockscreens.1"));
 }
 
+TEST(VersionCompareIsNewer, MajorForkUpdateIsOfferedOnlyInTheNewDirection) {
+  EXPECT_TRUE(isNewer("v2.0.0-lockscreens.1", "1.6.0-lockscreens.2"));
+  EXPECT_FALSE(isNewer("v1.6.0-lockscreens.2", "2.0.0-lockscreens.1"));
+  EXPECT_FALSE(isNewer("v2.0.0-lockscreens.1", "2.0.0-lockscreens.1"));
+}
+
 TEST(VersionCompareIsNewer, ComparesSegmentsNumericallyNotLexically) {
   EXPECT_TRUE(isNewer("v1.10.0-lockscreens.1", "1.9.9-lockscreens.1"));
   EXPECT_TRUE(isNewer("v1.6.0-lockscreens.10", "1.6.0-lockscreens.9"));

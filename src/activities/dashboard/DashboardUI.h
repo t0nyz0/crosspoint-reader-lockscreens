@@ -31,9 +31,9 @@ using BrandIconFn = void (*)(const GfxRenderer& renderer, int x, int y);
 // Draws the shared footer: separator line, brand icon + label (bottom-left),
 // "<updatedPrefix> <lastUpdated>" centered (skipped if lastUpdated is empty),
 // and identity text + battery icon (bottom-right). Landscape coordinates.
-void drawFooter(const GfxRenderer& renderer, const ThemeMetrics& metrics, int pageWidth, int pageHeight,
-                int sideMargin, BrandIconFn drawIcon, const char* brandLabel, const char* updatedPrefix,
-                const char* lastUpdated, const char* identity);
+void drawFooter(const GfxRenderer& renderer, const ThemeMetrics& metrics, int pageWidth, int pageHeight, int sideMargin,
+                BrandIconFn drawIcon, const char* brandLabel, const char* updatedPrefix, const char* lastUpdated,
+                const char* identity);
 
 // Build the low-battery footer status line, e.g. "Battery low 14% ~9h" (or
 // "~3d" for multi-day, or just "Battery low 14%" when no runtime prediction is
@@ -45,16 +45,16 @@ void formatBatteryWarning(char* buf, size_t bufLen, uint8_t pct, bool prediction
 // Sync the ESP32 internal clock via SNTP (only if not already set; the RTC
 // domain stays powered through timed deep sleep). Unless a zone was chosen in
 // Clock settings, re-detect the local UTC offset (DST included) from the
-// connection's IP when clockTzAutoDetect is on. Always finishes by re-applying
+// connection's IP on an occasional poll when clockTzAutoDetect is on. Always finishes by re-applying
 // the user's timezone to TZ (timezones::applyToClock). Requires WiFi.
-void syncClockAndTimezone();
+void syncClockAndTimezone(bool allowIpLookup = true);
 
 // Format the current local time (after syncClockAndTimezone) as
 // "Jul 8 7:29 PM". Writes an empty string if the clock has never been synced,
 // so callers can hide the "Updated" line rather than lie.
 void formatUpdatedStamp(char* buf, size_t bufLen);
 
-// Day of week (0 = Sunday) for an ISO "YYYY-MM-DD" date, via Sakamoto's algorithm.
+// Day of week (-1 = invalid, 0 = Sunday) for an ISO "YYYY-MM-DD" date, via Sakamoto's algorithm.
 int dayOfWeekSunday0(const char* isoDate);
 extern const char* const DAY_ABBREV[7];  // "Sun".."Sat", indexed by dayOfWeekSunday0()
 
