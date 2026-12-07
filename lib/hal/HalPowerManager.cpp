@@ -230,20 +230,28 @@ void HalPowerManager::startTimedDeepSleep(HalGPIO& gpio, const uint64_t seconds)
 #endif
 }
 
-uint16_t HalPowerManager::getBatteryPercentage() const {
+uint16_t HalPowerManager::getBatteryPercentage(const bool retryGauge) const {
+  constexpr uint8_t DASHBOARD_GAUGE_ATTEMPTS = 4;
   static const BatteryMonitor battery;
   if (BoardConfig::ACTIVE.batteryGauge.gaugeAddr != 0) {
     const unsigned long now = millis();
-    if (_batteryLastPollMs != 0 && (now - _batteryLastPollMs) < BATTERY_POLL_MS) {
+    if (!retryGauge && _batteryLastPollMs != 0 && (now - _batteryLastPollMs) < BATTERY_POLL_MS) {
       return _batteryCachedPercent;
     }
 
     _batteryLastPollMs = now;
     uint16_t percent = 0;
-    if (!battery.readPercentageChecked(percent)) {
-      return _batteryCachedPercent;
+    const uint8_t gaugeAttempts = retryGauge ? DASHBOARD_GAUGE_ATTEMPTS : 1;
+    for (uint8_t attempt = 0; attempt < gaugeAttempts; ++attempt) {
+      if (attempt != 0) delay(15);
+      if (battery.readPercentageChecked(percent)) {
+        _batteryCachedPercent = percent;
+        return _batteryCachedPercent;
+      }
     }
-    _batteryCachedPercent = percent;
+    if (gaugeAttempts > 1) {
+      LOG_ERR("PWR", "Battery gauge read failed after %u attempts", static_cast<unsigned>(gaugeAttempts));
+    }
     return _batteryCachedPercent;
   }
 

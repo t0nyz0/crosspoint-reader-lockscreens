@@ -226,6 +226,10 @@ void SettingsActivity::toggleSelectedSetting() {
     openSleepTimeoutPicker();
     return;
   }
+  if (setting.valuePtr == &CrossPointSettings::weatherRefreshMinutes) {
+    openWeatherRefreshPicker(setting);
+    return;
+  }
 
   if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
     // Toggle the boolean value using the member pointer
@@ -460,6 +464,24 @@ void SettingsActivity::openSleepTimeoutPicker() {
         }
         requestUpdate();
       });
+}
+
+void SettingsActivity::openWeatherRefreshPicker(const SettingInfo& setting) {
+  const auto [min, max, step] = setting.valueRange;
+  auto picker = makeUniqueNoThrow<IntervalSelectionActivity>(renderer, mappedInput, "WeatherRefreshInterval",
+                                                             setting.nameId, SETTINGS.weatherRefreshMinutes, min, max,
+                                                             step, 60, StrId::STR_SLEEP_TIMER_VALUE_FORMAT);
+  if (!picker) {
+    LOG_ERR("SETTINGS", "OOM: Weather refresh interval picker");
+    return;
+  }
+  startActivityForResult(std::move(picker), [this](const ActivityResult& result) {
+    if (!result.isCancelled) {
+      SETTINGS.weatherRefreshMinutes = static_cast<uint8_t>(std::get<IntervalResult>(result.data).value);
+      SETTINGS.saveToFile();
+    }
+    requestUpdate();
+  });
 }
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {

@@ -456,19 +456,44 @@ void WeatherDashboardActivity::renderDashboard() const {
       DashboardUI::drawStatTile(renderer, colX, rowY, stats[s].value, stats[s].label);
     }
 
-    renderer.fillRect(sideMargin, 196, pageWidth - 2 * sideMargin, 1);
+    constexpr int FORECAST_DIVIDER_Y = 196;
+    const int forecastWidth = pageWidth - 2 * sideMargin;
+    renderer.fillRect(sideMargin, FORECAST_DIVIDER_Y, forecastWidth, 1);
 
     if (forecastCount > 0) {
-      const int colW = (pageWidth - 2 * sideMargin) / forecastCount;
+#ifdef OMIT_FONTS
+      constexpr int HIGH_FONT = NOTOSANS_14_FONT_ID;
+#else
+      constexpr int HIGH_FONT = NOTOSANS_18_FONT_ID;
+#endif
+      constexpr int DAY_FONT = UI_12_FONT_ID;
+      constexpr int LOW_FONT = UI_12_FONT_ID;
+      constexpr int ICON_SIZE = 40;
+      // Sun rays extend outside the icon's nominal square.
+      const int iconOffset = renderer.getLineHeight(DAY_FONT) + 14;
+      const int highOffset = iconOffset + ICON_SIZE + 15;
+      const int lowOffset = highOffset + renderer.getLineHeight(HIGH_FONT) + 1;
+      const int contentHeight = lowOffset + renderer.getLineHeight(LOW_FONT);
+      const int forecastTop = FORECAST_DIVIDER_Y + 1;
+      const int forecastHeight = pageHeight - 54 - forecastTop;  // leave the landscape footer untouched
+      const int dayY = forecastTop + std::max(0, (forecastHeight - contentHeight) / 2);
+
       for (int i = 0; i < forecastCount; i++) {
-        const int cx = sideMargin + i * colW + colW / 2;
-        const int labelW = renderer.getTextWidth(UI_10_FONT_ID, forecast[i].label, EpdFontFamily::BOLD);
-        renderer.drawText(UI_10_FONT_ID, cx - labelW / 2, 224, forecast[i].label, true, EpdFontFamily::BOLD);
-        DashboardUI::drawWeatherIcon(renderer, categoryForCode(forecast[i].weatherCode), cx - 12, 254, 30);
-        char line[16];
-        snprintf(line, sizeof(line), "%d/%d", forecast[i].hi, forecast[i].lo);
-        const int lineW = renderer.getTextWidth(SMALL_FONT_ID, line);
-        renderer.drawText(SMALL_FONT_ID, cx - lineW / 2, 302, line);
+        const auto& day = forecast[i];
+        const int cx = sideMargin + (2 * i + 1) * forecastWidth / (2 * forecastCount);
+        const auto drawInColumn = [&](int font, int y, const char* text, EpdFontFamily::Style style) {
+          const int width = renderer.getTextWidth(font, text, style, BidiUtils::BidiBaseDir::LTR);
+          renderer.drawText(font, cx - width / 2, y, text, true, style, BidiUtils::BidiBaseDir::LTR);
+        };
+
+        drawInColumn(DAY_FONT, dayY, day.label, EpdFontFamily::BOLD);
+        DashboardUI::drawWeatherIcon(renderer, categoryForCode(day.weatherCode), cx - ICON_SIZE / 2, dayY + iconOffset,
+                                     ICON_SIZE);
+        char degrees[16];
+        snprintf(degrees, sizeof(degrees), "%d°", day.hi);
+        drawInColumn(HIGH_FONT, dayY + highOffset, degrees, EpdFontFamily::BOLD);
+        snprintf(degrees, sizeof(degrees), "%d°", day.lo);
+        drawInColumn(LOW_FONT, dayY + lowOffset, degrees, EpdFontFamily::REGULAR);
       }
     }
   }

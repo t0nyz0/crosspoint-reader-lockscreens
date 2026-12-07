@@ -5,9 +5,11 @@
 #include <HalPowerManager.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <ctime>
 
 #include "DashboardPolicy.h"
+#include "activities/RenderLock.h"
 
 // RTC slow-memory discharge history. RTC_DATA_ATTR survives deep sleep (the
 // timed dashboard sleep keeps the MCU powered so the RTC timer can fire) and is
@@ -31,9 +33,7 @@ constexpr float RATE_ALPHA = 0.4f;           // EWMA weight for a new rate sampl
 constexpr uint8_t RISE_NOISE_PCT = 3;        // a % rise smaller than this is ADC noise
 
 uint8_t readUnloadedPercent() {
-  // On the X4 ADC path getBatteryPercentage() runs an EWMA, so prime it with a
-  // few reads; on X3 the fuel-gauge value is already stable. Caller invokes this
-  // before WiFi, so the pack isn't sagging under radio load.
+  // Prime the X4 ADC smoothing before WiFi loads the battery.
   uint16_t pct = powerManager.getBatteryPercentage();
   for (int i = 0; i < 3; i++) {
     delay(15);
@@ -45,8 +45,16 @@ uint8_t readUnloadedPercent() {
 
 Status assess(uint32_t nextIntervalSeconds) {
   Status s;
-  s.pct = readUnloadedPercent();
-  s.charging = gpio.isUsbConnected();
+  if (gpio.deviceIsX3()) {
+    // Avoid caching a failed gauge read as 0% before deciding to stop polling.
+    // Hold off renderer battery reads while accessing the same I2C gauge.
+    RenderLock lock;
+    s.pct = static_cast<uint8_t>(std::min<uint16_t>(100, powerManager.getBatteryPercentage(/*retryGauge=*/true)));
+    s.charging = gpio.isUsbConnected();
+  } else {
+    s.pct = readUnloadedPercent();
+    s.charging = gpio.isUsbConnected();
+  }
 
   const time_t now = time(nullptr);
   const bool clockValid = now > 1735689600;  // >= 2025-01-01, i.e. clock has been set

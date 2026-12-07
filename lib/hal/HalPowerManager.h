@@ -60,7 +60,7 @@ class HalPowerManager {
   void startTimedDeepSleep(HalGPIO& gpio, uint64_t seconds) const;
 
   // Get battery percentage (range 0-100)
-  uint16_t getBatteryPercentage() const;
+  uint16_t getBatteryPercentage(bool retryGauge = false) const;
 
   // RAII helper class to manage power saving locks
   // Usage: create an instance of Lock in a scope to disable power saving, for example when running a task that needs

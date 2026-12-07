@@ -40,7 +40,10 @@ IntervalSelectionActivity::IntervalSelectionActivity(GfxRenderer& renderer, Mapp
       readerActivity(readerActivity) {}
 
 int IntervalSelectionActivity::clampedValue(const int candidate) const {
-  return std::clamp(candidate, minValue, maxValue);
+  const int clamped = std::clamp(candidate, minValue, maxValue);
+  if (clamped == maxValue || smallStep <= 1) return clamped;
+  const int offset = clamped - minValue;
+  return std::min(maxValue, minValue + ((offset + smallStep / 2) / smallStep) * smallStep);
 }
 
 void IntervalSelectionActivity::onEnter() {
@@ -54,10 +57,7 @@ void IntervalSelectionActivity::onEnter() {
   requestUpdate();
 }
 
-void IntervalSelectionActivity::adjustValue(const int delta) {
-  value = clampedValue(value + delta);
-  requestUpdate();
-}
+void IntervalSelectionActivity::adjustValue(const int delta) { setValue(value + delta); }
 
 void IntervalSelectionActivity::setValue(const int candidate) {
   const int clamped = clampedValue(candidate);
